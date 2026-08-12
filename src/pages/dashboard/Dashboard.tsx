@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+    Alert,
     Box,
     Button,
     CircularProgress,
@@ -8,10 +9,14 @@ import {
     InputLabel,
     MenuItem,
     Select,
+    Stack,
     Switch,
     TextField,
     Typography,
 } from '@mui/material';
+
+import { useAuth } from '../../features/auth/AuthContext';
+import { ApiError } from '../../api/client';
 
 import {
     getAssetsTree,
@@ -80,8 +85,11 @@ function addOneDay(date: string): string {
 }
 
 export default function Dashboard() {
+    const { user, logout } = useAuth();
+
     const [assets, setAssets] = useState<AssetNode[]>([]);
     const [shifts, setShifts] = useState<Shift[]>([]);
+    const [error, setError] = useState<string | null>(null);
 
     const [selectedAssetId, setSelectedAssetId] = useState('');
     const [selectedShiftOptionId, setSelectedShiftOptionId] =
@@ -126,6 +134,17 @@ export default function Dashboard() {
         (asset) => asset.id === selectedAssetId,
     );
 
+    const shiftWindow = useMemo(() => {
+        if (!selectedShiftOption || !selectedDate) {
+            return null;
+        }
+
+        return getShiftWindow(
+            selectedDate,
+            selectedShiftOption,
+        );
+    }, [selectedShiftOption, selectedDate]);
+
     const handleRefresh = async () => {
         await Promise.all([
             loadMachineIntervals(),
@@ -136,6 +155,7 @@ export default function Dashboard() {
     const loadFilters = async () => {
         try {
             setIsLoading(true);
+            setError(null);
 
             const [assetsResponse, shiftsResponse] =
                 await Promise.all([
@@ -165,10 +185,11 @@ export default function Dashboard() {
                     `${activeShift.id}-${firstTiming}`,
                 );
             }
-        } catch (error) {
-            console.error(
-                'Failed to load dashboard filters:',
-                error,
+        } catch (err) {
+            setError(
+                err instanceof ApiError
+                    ? err.message
+                    : 'Failed to load dashboard filters.',
             );
         } finally {
             setIsLoading(false);
@@ -176,23 +197,14 @@ export default function Dashboard() {
     };
 
     const hourlySummary = useMemo(() => {
-        if (
-            !machineIntervals ||
-            !selectedShiftOption ||
-            !selectedDate
-        ) {
+        if (!machineIntervals || !shiftWindow) {
             return [];
         }
 
-        const window = getShiftWindow(
-            selectedDate,
-            selectedShiftOption,
-        );
-
         const summary = buildHourlySummary(
             machineIntervals,
-            window.from,
-            window.to,
+            shiftWindow.from,
+            shiftWindow.to,
         );
 
         if (!analyticsData) {
@@ -206,8 +218,7 @@ export default function Dashboard() {
     }, [
         machineIntervals,
         analyticsData,
-        selectedShiftOption,
-        selectedDate,
+        shiftWindow,
     ]);
 
     useEffect(() => {
@@ -221,6 +232,7 @@ export default function Dashboard() {
 
         try {
             setIsTimelineLoading(true);
+            setError(null);
             setMachineIntervals(null);
 
             const window = getShiftWindow(
@@ -245,24 +257,15 @@ export default function Dashboard() {
                 group_produce_counts_by_part_model: true,
             };
 
-            console.log(
-                'Machine intervals request:',
-                request,
-            );
-
             const response =
                 await getMachineIntervals(request);
 
             setMachineIntervals(response);
-
-            console.log(
-                'Machine intervals response:',
-                response,
-            );
-        } catch (error) {
-            console.error(
-                'Failed to load machine intervals:',
-                error,
+        } catch (err) {
+            setError(
+                err instanceof ApiError
+                    ? err.message
+                    : 'Failed to load the timeline data.',
             );
         } finally {
             setIsTimelineLoading(false);
@@ -280,6 +283,7 @@ export default function Dashboard() {
 
         try {
             setIsAnalyticsLoading(true);
+            setError(null);
 
             const window = getShiftWindow(
                 selectedDate,
@@ -305,24 +309,15 @@ export default function Dashboard() {
                 distribution: 'hourly',
             };
 
-            console.log(
-                'Analytics request:',
-                request,
-            );
-
             const response =
                 await getHourlyCycleTimes(request);
 
             setAnalyticsData(response);
-
-            console.log(
-                'Analytics response:',
-                response,
-            );
-        } catch (error) {
-            console.error(
-                'Failed to load analytics:',
-                error,
+        } catch (err) {
+            setError(
+                err instanceof ApiError
+                    ? err.message
+                    : 'Failed to load cycle-time metrics.',
             );
 
             setAnalyticsData(null);
@@ -358,7 +353,6 @@ export default function Dashboard() {
         selectedAssetId,
         selectedShiftOption,
         selectedDate,
-        showIndividualProduces,
     ]);
 
     if (isLoading) {
@@ -384,13 +378,62 @@ export default function Dashboard() {
                 mx: 'auto',
             }}
         >
-            <Typography
-                variant="h5"
-                component="h1"
-                sx={{ mb: 3 }}
+            <Box
+                sx={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 1,
+                    mb: 3,
+                }}
             >
-                Timeline Dashboard
-            </Typography>
+                <Typography
+                    variant="h5"
+                    component="h1"
+                >
+                    Timeline Dashboard
+                </Typography>
+
+                <Stack
+                    direction="row"
+                    spacing={2}
+                    alignItems="center"
+                >
+                    <Typography
+                        variant="body2"
+                        color="text.secondary"
+                    >
+                        {user?.name}
+                    </Typography>
+
+                    <Button
+                        size="small"
+                        variant="outlined"
+                        onClick={logout}
+                    >
+                        Logout
+                    </Button>
+                </Stack>
+            </Box>
+
+            {error && (
+                <Alert
+                    severity="error"
+                    sx={{ mb: 3 }}
+                    action={
+                        <Button
+                            color="inherit"
+                            size="small"
+                            onClick={handleRefresh}
+                        >
+                            Retry
+                        </Button>
+                    }
+                >
+                    {error}
+                </Alert>
+            )}
 
             <Box
                 sx={{
@@ -462,9 +505,11 @@ export default function Dashboard() {
                     label="Date"
                     type="date"
                     value={selectedDate}
-                    onChange={(event) =>
-                        setSelectedDate(event.target.value)
-                    }
+                    onChange={(event) => {
+                        if (event.target.value) {
+                            setSelectedDate(event.target.value);
+                        }
+                    }}
                     InputLabelProps={{
                         shrink: true,
                     }}
@@ -510,22 +555,12 @@ export default function Dashboard() {
                 </Box>
             ) : (
                 machineIntervals &&
-                selectedShiftOption && (
+                shiftWindow && (
                     <Box sx={{ mt: 3 }}>
                         <TimelineChart
                             data={machineIntervals}
-                            shiftFromUtc={
-                                getShiftWindow(
-                                    selectedDate,
-                                    selectedShiftOption,
-                                ).from
-                            }
-                            shiftToUtc={
-                                getShiftWindow(
-                                    selectedDate,
-                                    selectedShiftOption,
-                                ).to
-                            }
+                            shiftFromUtc={shiftWindow.from}
+                            shiftToUtc={shiftWindow.to}
                             showIndividualProduces={
                                 showIndividualProduces
                             }
