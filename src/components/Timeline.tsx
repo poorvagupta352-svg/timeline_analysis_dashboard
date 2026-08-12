@@ -39,6 +39,30 @@ interface ChartPoint {
 
 const HEIGHT = 260;
 
+const SEGMENT_COLORS: Record<string, string> = {
+    runtime: '#81c784',
+    'unknown unplanned production': '#ffb74d',
+    downtime: '#bdbdbd',
+    stoppage: '#e57373',
+};
+
+const MARKER_COLORS = {
+    PASS: '#1976d2',
+    FAIL: '#d32f2f',
+} as const;
+
+const LEGEND_ITEMS = [
+    { label: 'Planned Runtime', color: SEGMENT_COLORS.runtime },
+    {
+        label: 'Unplanned Production',
+        color: SEGMENT_COLORS['unknown unplanned production'],
+    },
+    { label: 'Unknown Downtime', color: SEGMENT_COLORS.downtime },
+    { label: 'Stoppage', color: SEGMENT_COLORS.stoppage },
+    { label: 'Pass', color: MARKER_COLORS.PASS },
+    { label: 'Fail', color: MARKER_COLORS.FAIL },
+];
+
 const formatIst = (timestamp: number) =>
     new Intl.DateTimeFormat('en-IN', {
         timeZone: 'Asia/Kolkata',
@@ -306,7 +330,7 @@ export default function TimelineChart({
             context.arc(x, 160, radius, 0, Math.PI * 2);
 
             context.fillStyle =
-                marker.result === 'FAIL' ? '#d32f2f' : '#1976d2';
+                marker.result === 'FAIL' ? MARKER_COLORS.FAIL : MARKER_COLORS.PASS;
 
             context.fill();
         });
@@ -445,6 +469,36 @@ export default function TimelineChart({
                         </Button>
                     </Stack>
                 </Stack>
+            </Stack>
+
+            <Stack
+                direction="row"
+                spacing={2}
+                flexWrap="wrap"
+                sx={{ mb: 1.5, rowGap: 0.5 }}
+            >
+                {LEGEND_ITEMS.map((item) => (
+                    <Stack
+                        key={item.label}
+                        direction="row"
+                        spacing={0.75}
+                        alignItems="center"
+                    >
+                        <Box
+                            sx={{
+                                width: 10,
+                                height: 10,
+                                borderRadius: '50%',
+                                bgcolor: item.color,
+                                flexShrink: 0,
+                            }}
+                        />
+
+                        <Typography variant="caption" color="text.secondary">
+                            {item.label}
+                        </Typography>
+                    </Stack>
+                ))}
             </Stack>
 
             <Box
