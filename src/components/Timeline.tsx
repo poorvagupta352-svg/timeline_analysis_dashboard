@@ -15,6 +15,7 @@ import {
 import type { MachineIntervalsData } from '../features/dashboard/machine-intervals.types';
 import {
     buildTimelineSegments,
+    getIstHourStartUtc,
     type TimelineSegment,
 } from '../features/dashboard/dashboard.utils';
 
@@ -37,7 +38,6 @@ interface ChartPoint {
 }
 
 const HEIGHT = 260;
-const MIN_ZOOM_MS = 60 * 1000;
 
 const formatIst = (timestamp: number) =>
     new Intl.DateTimeFormat('en-IN', {
@@ -70,8 +70,8 @@ const getMarkerData = (
             timestamp: new Date(bucket.bucket_start).getTime(),
             result:
                 bucket.ng_count > 0
-                    ? 'FAIL'
-                    : 'PASS',
+                    ? ('FAIL' as const)
+                    : ('PASS' as const),
         }))
         .filter((marker) => Number.isFinite(marker.timestamp))
         .sort((a, b) => a.timestamp - b.timestamp);
@@ -85,10 +85,13 @@ export default function TimelineChart({
 }: TimelineChartProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
 
-    const [zoom, setZoom] = useState({
-        from: new Date(shiftFromUtc).getTime(),
-        to: new Date(shiftToUtc).getTime(),
-    });
+    const [zoomLevel, setZoomLevel] = useState(1); // 1x - 10x
+    const MIN_ZOOM = 1;
+    const MAX_ZOOM = 10;
+
+    const shiftStart = useMemo(() => new Date(shiftFromUtc).getTime(), [shiftFromUtc]);
+    const shiftEnd = useMemo(() => new Date(shiftToUtc).getTime(), [shiftToUtc]);
+    const shiftRange = shiftEnd - shiftStart;
 
     const [hoveredMarker, setHoveredMarker] =
         useState<ProduceMarker | null>(null);
@@ -117,38 +120,55 @@ export default function TimelineChart({
         [data, showIndividualProduces],
     );
 
+    const wrapperRef = useRef<HTMLDivElement>(null);
+    const [containerWidth, setContainerWidth] = useState(0);
+
     useEffect(() => {
-        setZoom({
-            from: new Date(shiftFromUtc).getTime(),
-            to: new Date(shiftToUtc).getTime(),
+        const el = wrapperRef.current;
+        if (!el) return;
+        const observer = new ResizeObserver((entries) => {
+            setContainerWidth(entries[0]?.contentRect.width ?? 0);
         });
-    }, [shiftFromUtc, shiftToUtc]);
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, []);
+
+    const canvasWidth = Math.max(containerWidth * zoomLevel, 1);
 
     /*
      * Precompute marker timestamps once.
      * draw() never parses dates and never calls Math.random().
      */
     const visibleMarkers = useMemo<ChartPoint[]>(() => {
-        const range = zoom.to - zoom.from;
+        if (shiftRange <= 0 || canvasWidth <= 0) return [];
+        return markers.map((marker) => ({
+            ...marker,
+            x: ((marker.timestamp - shiftStart) / shiftRange) * canvasWidth,
+        }));
+    }, [markers, shiftStart, shiftRange, canvasWidth]);
 
-        if (range <= 0) {
-            return [];
-        }
+    function getFirstIstHour(timestamp: number): number {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Kolkata',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            hourCycle: 'h23',
+        })
+            .formatToParts(new Date(timestamp))
+            .reduce<Record<string, string>>((result, part) => {
+                if (part.type !== 'literal') {
+                    result[part.type] = part.value;
+                }
+                return result;
+            }, {});
 
-        return markers
-            .filter(
-                (marker) =>
-                    marker.timestamp >= zoom.from &&
-                    marker.timestamp <= zoom.to,
-            )
-            .map((marker) => ({
-                ...marker,
-                x:
-                    ((marker.timestamp - zoom.from) /
-                        range) *
-                    1000,
-            }));
-    }, [markers, zoom]);
+        return getIstHourStartUtc(
+            `${parts.year}-${parts.month}-${parts.day}`,
+            Number(parts.hour),
+        );
+    }
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -163,7 +183,7 @@ export default function TimelineChart({
             return;
         }
 
-        const width = parent.clientWidth;
+        const width = canvasWidth;
         const dpr = window.devicePixelRatio || 1;
 
         canvas.width = width * dpr;
@@ -180,10 +200,8 @@ export default function TimelineChart({
         context.scale(dpr, dpr);
         context.clearRect(0, 0, width, HEIGHT);
 
-        const range = zoom.to - zoom.from;
-
         const xForTimestamp = (timestamp: number) =>
-            ((timestamp - zoom.from) / range) * width;
+            ((timestamp - shiftStart) / shiftRange) * canvasWidth;
 
         /*
          * Timeline background
@@ -191,19 +209,14 @@ export default function TimelineChart({
         context.fillStyle = '#fafafa';
         context.fillRect(0, 0, width, HEIGHT);
 
-        /*
-         * Hour grid
-         */
-        const firstHour =
-            Math.floor(zoom.from / 3600000) *
-            3600000;
+        const firstHour = getFirstIstHour(shiftStart);
 
         context.font = '11px sans-serif';
         context.textAlign = 'center';
 
         for (
             let timestamp = firstHour;
-            timestamp <= zoom.to;
+            timestamp <= shiftEnd;
             timestamp += 3600000
         ) {
             const x = xForTimestamp(timestamp);
@@ -235,20 +248,20 @@ export default function TimelineChart({
         segments.forEach(
             (segment: TimelineSegment) => {
                 if (
-                    segment.end <= zoom.from ||
-                    segment.start >= zoom.to
+                    segment.end <= shiftStart ||
+                    segment.start >= shiftEnd
                 ) {
                     return;
                 }
 
                 const start = Math.max(
                     segment.start,
-                    zoom.from,
+                    shiftStart,
                 );
 
                 const end = Math.min(
                     segment.end,
-                    zoom.to,
+                    shiftEnd,
                 );
 
                 const x = xForTimestamp(start);
@@ -285,21 +298,15 @@ export default function TimelineChart({
          * Geometry was already calculated by useMemo.
          */
         visibleMarkers.forEach((marker) => {
-            const x = marker.x * (width / 1000);
+            const radius = marker.result === 'FAIL' ? 4 : 3;
+            const rawX = marker.x;
+            const x = Math.max(radius, Math.min(width - radius, rawX));
 
             context.beginPath();
-            context.arc(
-                x,
-                160,
-                marker.result === 'FAIL' ? 4 : 3,
-                0,
-                Math.PI * 2,
-            );
+            context.arc(x, 160, radius, 0, Math.PI * 2);
 
             context.fillStyle =
-                marker.result === 'FAIL'
-                    ? '#d32f2f'
-                    : '#1976d2';
+                marker.result === 'FAIL' ? '#d32f2f' : '#1976d2';
 
             context.fill();
         });
@@ -312,7 +319,7 @@ export default function TimelineChart({
         context.moveTo(0, HEIGHT - 30);
         context.lineTo(width, HEIGHT - 30);
         context.stroke();
-    }, [segments, visibleMarkers, zoom]);
+    }, [segments, visibleMarkers, shiftStart, shiftEnd, canvasWidth]);
 
     /*
      * Binary search for nearest marker.
@@ -380,9 +387,7 @@ export default function TimelineChart({
 
         const ratio = x / rect.width;
 
-        const timestamp =
-            zoom.from +
-            ratio * (zoom.to - zoom.from);
+        const timestamp = shiftStart + ratio * shiftRange;
 
         const nearest =
             findNearestMarker(timestamp);
@@ -396,10 +401,7 @@ export default function TimelineChart({
          * Pixel-based threshold.
          * Do not use a percentage of the entire time range.
          */
-        const markerX =
-            ((nearest.timestamp - zoom.from) /
-                (zoom.to - zoom.from)) *
-            rect.width;
+        const markerX = ((nearest.timestamp - shiftStart) / shiftRange) * rect.width;
 
         if (Math.abs(markerX - x) <= 8) {
             setHoveredMarker(nearest);
@@ -409,33 +411,12 @@ export default function TimelineChart({
     };
 
     const handleDoubleClick = () => {
-        setZoom({
-            from: new Date(shiftFromUtc).getTime(),
-            to: new Date(shiftToUtc).getTime(),
-        });
+        setZoomLevel(1);
+        if (wrapperRef.current) wrapperRef.current.scrollLeft = 0;
     };
 
-    const zoomIn = () => {
-        const range = zoom.to - zoom.from;
-
-        if (range <= MIN_ZOOM_MS) {
-            return;
-        }
-
-        const center = zoom.from + range / 2;
-        const newRange = range * 0.6;
-
-        setZoom({
-            from: Math.max(
-                new Date(shiftFromUtc).getTime(),
-                center - newRange / 2,
-            ),
-            to: Math.min(
-                new Date(shiftToUtc).getTime(),
-                center + newRange / 2,
-            ),
-        });
-    };
+    const zoomIn = () => setZoomLevel((z) => Math.min(z + 1, MAX_ZOOM));
+    const zoomOut = () => setZoomLevel((z) => Math.max(z - 1, MIN_ZOOM));
 
     return (
         <Paper sx={{ p: 2 }}>
@@ -450,50 +431,49 @@ export default function TimelineChart({
                 </Typography>
 
                 <Stack direction="row" spacing={1}>
-                    <Button
-                        size="small"
-                        variant="outlined"
-                        onClick={zoomIn}
-                    >
-                        Zoom
-                    </Button>
+                    <Stack direction="row" spacing={1}>
+                        <Button size="small" variant="outlined" onClick={zoomOut} disabled={zoomLevel <= MIN_ZOOM}>
+                            −
+                        </Button>
 
-                    <Button
-                        size="small"
-                        variant="outlined"
-                        onClick={handleDoubleClick}
-                    >
-                        Reset
-                    </Button>
+                        <Button size="small" variant="outlined" onClick={zoomIn} disabled={zoomLevel >= MAX_ZOOM}>
+                            +
+                        </Button>
+
+                        <Button size="small" variant="outlined" onClick={handleDoubleClick}>
+                            Reset
+                        </Button>
+                    </Stack>
                 </Stack>
             </Stack>
 
             <Box
+                ref={wrapperRef}
                 sx={{
                     position: 'relative',
                     width: '100%',
-                    overflow: 'hidden',
+                    overflowX: 'auto',
+                    overflowY: 'hidden'
                 }}
             >
-                <canvas
-                    ref={canvasRef}
-                    onMouseMove={handleMouseMove}
-                    onMouseLeave={() =>
-                        setHoveredMarker(null)
-                    }
-                    onDoubleClick={handleDoubleClick}
-                    style={{
-                        display: 'block',
-                        width: '100%',
-                    }}
-                />
+                <Box sx={{ overflow: 'hidden', width: canvasWidth }}>
+                    <canvas
+                        ref={canvasRef}
+                        onMouseMove={handleMouseMove}
+                        onMouseLeave={() =>
+                            setHoveredMarker(null)
+                        }
+                        onDoubleClick={handleDoubleClick}
+                        style={{ display: 'block', width: canvasWidth, height: HEIGHT }}
+                    />
+                </Box>
 
                 {hoveredMarker && (
                     <Box
                         sx={{
                             position: 'absolute',
                             top: 30,
-                            left: tooltipX,
+                            left: Math.min(Math.max(tooltipX, 40), (canvasRef.current?.clientWidth ?? 0) - 40),
                             transform: 'translateX(-50%)',
                             px: 1.5,
                             py: 1,
@@ -501,6 +481,7 @@ export default function TimelineChart({
                             bgcolor: 'background.paper',
                             boxShadow: 2,
                             pointerEvents: 'none',
+                            zIndex: 1,
                         }}
                     >
                         <Typography variant="caption">

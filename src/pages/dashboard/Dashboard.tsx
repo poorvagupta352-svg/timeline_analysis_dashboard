@@ -221,6 +221,7 @@ export default function Dashboard() {
 
         try {
             setIsTimelineLoading(true);
+            setMachineIntervals(null);
 
             const window = getShiftWindow(
                 selectedDate,
@@ -495,50 +496,55 @@ export default function Dashboard() {
                 </Button>
             </Box>
 
-            <Box sx={{ mt: 3 }}>
-                {isTimelineLoading ? (
-                    <CircularProgress size={24} />
-                ) : (
-                    <Typography variant="body2">
-                        Machine interval data loaded.
-                    </Typography>
-                )}
-            </Box>
-
-            {machineIntervals && selectedShiftOption && (
-                <Box sx={{ mt: 3 }}>
-                    <TimelineChart
-                        data={machineIntervals}
-                        shiftFromUtc={
-                            getShiftWindow(
-                                selectedDate,
-                                selectedShiftOption,
-                            ).from
-                        }
-                        shiftToUtc={
-                            getShiftWindow(
-                                selectedDate,
-                                selectedShiftOption,
-                            ).to
-                        }
-                        showIndividualProduces={
-                            showIndividualProduces
-                        }
-                    />
-
-                    <Box sx={{ mt: 3 }}>
-                        <Typography
-                            variant="h6"
-                            sx={{ mb: 2 }}
-                        >
-                            Hourly Production & Downtime Summary
-                        </Typography>
-
-                        <HourlySummaryTable
-                            summary={hourlySummary}
-                        />
-                    </Box>
+            {isTimelineLoading || isAnalyticsLoading ? (
+                <Box
+                    sx={{
+                        mt: 4,
+                        minHeight: 300,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                    }}
+                >
+                    <CircularProgress />
                 </Box>
+            ) : (
+                machineIntervals &&
+                selectedShiftOption && (
+                    <Box sx={{ mt: 3 }}>
+                        <TimelineChart
+                            data={machineIntervals}
+                            shiftFromUtc={
+                                getShiftWindow(
+                                    selectedDate,
+                                    selectedShiftOption,
+                                ).from
+                            }
+                            shiftToUtc={
+                                getShiftWindow(
+                                    selectedDate,
+                                    selectedShiftOption,
+                                ).to
+                            }
+                            showIndividualProduces={
+                                showIndividualProduces
+                            }
+                        />
+
+                        <Box sx={{ mt: 3 }}>
+                            <Typography
+                                variant="h6"
+                                sx={{ mb: 2 }}
+                            >
+                                Hourly Production & Downtime Summary
+                            </Typography>
+
+                            <HourlySummaryTable
+                                summary={hourlySummary}
+                            />
+                        </Box>
+                    </Box>
+                )
             )}
         </Box>
     );

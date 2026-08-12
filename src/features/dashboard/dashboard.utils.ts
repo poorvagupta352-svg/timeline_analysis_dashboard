@@ -173,7 +173,7 @@ function getIstHourKey(
     ].join('-');
 }
 
-function getIstHourStartUtc(
+export function getIstHourStartUtc(
     date: string,
     hour: number,
 ): number {
